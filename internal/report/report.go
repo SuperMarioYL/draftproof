@@ -271,18 +271,19 @@ func BuildReceipt(snapshots []chain.Snapshot, keys *chain.AuthorKeys, sinceFilte
 
 // Result is the outcome of verifying a receipt offline.
 type Result struct {
-	OK               bool
-	SchemaOK         bool
-	FingerprintOK    bool
-	ReceiptSigOK     bool
-	DocConsistent    bool
-	StatsConsistent  bool
-	FullChain        bool
-	SnapshotCount    int
-	ChainLinks       int
-	ChainProblems    []chain.Problem
-	EnvelopeProblems []string
-	Warnings         []chain.Problem
+	OK                 bool
+	SchemaOK           bool
+	FingerprintOK      bool
+	ReceiptSigOK       bool
+	DocConsistent      bool
+	StatsConsistent    bool
+	SessionsConsistent bool
+	FullChain          bool
+	SnapshotCount      int
+	ChainLinks         int
+	ChainProblems      []chain.Problem
+	EnvelopeProblems   []string
+	Warnings           []chain.Problem
 }
 
 // VerifyReceipt re-checks everything a reviewer can check offline: schema,
@@ -334,46 +335,77 @@ func VerifyReceipt(r *Receipt) Result {
 	// The envelope signature protects fields against third-party edits, but the
 	// author is the party being checked: the doc block must follow from the
 	// evidence it encloses, and a receipt with no evidence cannot be a PASS.
-	res.DocConsistent = docMatchesSnapshots(r)
-	if !res.DocConsistent {
-		res.EnvelopeProblems = append(res.EnvelopeProblems,
-			"回执的文件字段（快照数/起止时间/文档 id/路径）与包内快照不一致——声明范围缺乏证据支持")
+	if problem := docConsistencyProblem(r); problem != "" {
+		res.DocConsistent = false
+		res.EnvelopeProblems = append(res.EnvelopeProblems, problem)
+	} else {
+		res.DocConsistent = true
 	}
 
-	// The envelope signature already covers stats, but recomputing them from
-	// the snapshots also catches malformed receipts produced by buggy tools.
-	recomputed := ComputeStats(r.Snapshots, AnalyzeSessions(r.Snapshots))
+	// The envelope signature already covers stats and sessions, but recomputing
+	// them from the snapshots also catches malformed receipts produced by buggy
+	// tools or a re-signed receipt with fabricated numbers.
+	sessions := AnalyzeSessions(r.Snapshots)
+	recomputed := ComputeStats(r.Snapshots, sessions)
 	res.StatsConsistent = statsEqual(recomputed, r.Stats)
-	if !res.StatsConsistent {
+	res.SessionsConsistent = sessionsEqual(sessions, r.Sessions)
+	if !res.StatsConsistent || !res.SessionsConsistent {
 		// v0.2.0 credited the first snapshot of a --since export; those receipts
 		// are already in the wild and must not be reported as tampered.
-		legacy := ComputeStats(r.Snapshots, analyzeSessions(r.Snapshots, baselineFirstSnapshot))
-		res.StatsConsistent = statsEqual(legacy, r.Stats)
+		legacySessions := analyzeSessions(r.Snapshots, baselineFirstSnapshot)
+		if !res.StatsConsistent {
+			legacy := ComputeStats(r.Snapshots, legacySessions)
+			res.StatsConsistent = statsEqual(legacy, r.Stats)
+		}
+		if !res.SessionsConsistent {
+			res.SessionsConsistent = sessionsEqual(legacySessions, r.Sessions)
+		}
 	}
 	if !res.StatsConsistent {
 		res.EnvelopeProblems = append(res.EnvelopeProblems,
 			"会话/统计数字与快照本身不符——统计字段被改动")
 	}
+	if !res.SessionsConsistent {
+		res.EnvelopeProblems = append(res.EnvelopeProblems,
+			"会话明细与快照本身不符——会话字段被改动")
+	}
 
 	res.OK = res.SchemaOK && res.FingerprintOK && res.ReceiptSigOK &&
-		res.DocConsistent && res.StatsConsistent &&
+		res.DocConsistent && res.StatsConsistent && res.SessionsConsistent &&
 		len(res.ChainProblems) == 0 && len(res.EnvelopeProblems) == 0
 	return res
 }
 
-// docMatchesSnapshots reports whether the receipt's doc block is exactly what
-// the enclosed snapshots imply.
-func docMatchesSnapshots(r *Receipt) bool {
+// docConsistencyProblem returns the envelope problem explaining why the
+// receipt's doc block does not follow from its enclosed snapshots, or "" when
+// it matches.
+func docConsistencyProblem(r *Receipt) string {
+	const generic = "回执的文件字段（快照数/起止时间/文档 id/路径）与包内快照不一致——声明范围缺乏证据支持"
 	n := len(r.Snapshots)
 	if n == 0 || r.Doc.ID == "" || r.Doc.Path == "" {
-		return false
+		return generic
 	}
 	first, last := r.Snapshots[0], r.Snapshots[n-1]
-	return r.Doc.ID == first.DocID &&
-		r.Doc.Path == first.Path &&
-		r.Doc.SnapshotCount == n &&
-		r.Doc.FirstSavedAt.Equal(first.SavedAt) &&
-		r.Doc.LastSavedAt.Equal(last.SavedAt)
+	if r.Doc.ID != first.DocID ||
+		r.Doc.Path != first.Path ||
+		r.Doc.SnapshotCount != n ||
+		!r.Doc.FirstSavedAt.Equal(first.SavedAt) ||
+		!r.Doc.LastSavedAt.Equal(last.SavedAt) {
+		return generic
+	}
+	for i, s := range r.Snapshots {
+		if s.DocID != r.Doc.ID || s.Path != r.Doc.Path {
+			return fmt.Sprintf("第 %d 个快照的 doc_id/path 与回执 doc 不一致", i+1)
+		}
+	}
+	return ""
+}
+
+// docMatchesSnapshots reports whether the receipt's doc block is exactly what
+// the enclosed snapshots imply, including that every snapshot belongs to the
+// claimed document.
+func docMatchesSnapshots(r *Receipt) bool {
+	return docConsistencyProblem(r) == ""
 }
 
 func statsEqual(a, b Stats) bool {
@@ -384,6 +416,22 @@ func statsEqual(a, b Stats) bool {
 		a.SessionCount == b.SessionCount &&
 		a.TotalBytesAdded == b.TotalBytesAdded &&
 		a.MaxGapHours == b.MaxGapHours
+}
+
+func sessionsEqual(a, b []Session) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Index != b[i].Index ||
+			!a[i].Start.Equal(b[i].Start) ||
+			!a[i].End.Equal(b[i].End) ||
+			a[i].Snapshots != b[i].Snapshots ||
+			a[i].BytesAdded != b[i].BytesAdded {
+			return false
+		}
+	}
+	return true
 }
 
 // LoadReceipt parses a .dpb file.
@@ -399,14 +447,26 @@ func LoadReceipt(path string) (*Receipt, error) {
 	return &r, nil
 }
 
-// WriteFile pretty-prints the receipt as JSON. The signature covers field
-// values, not the file layout, so re-formatting whitespace changes nothing.
+// WriteFile pretty-prints the receipt as JSON to a new file. It creates the
+// target exclusively (O_CREATE|O_EXCL): a receipt is evidence, so an existing
+// file with the same name is never truncated or overwritten. The signature
+// covers field values, not the file layout, so re-formatting whitespace
+// changes nothing.
 func (r *Receipt) WriteFile(path string) error {
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+	return f.Close()
 }
 
 // ---------------------------------------------------------------------------

@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/SuperMarioYL/draftproof/internal/chain"
+	"github.com/SuperMarioYL/draftproof/internal/report"
 	"github.com/SuperMarioYL/draftproof/internal/store"
 )
 
@@ -861,5 +863,203 @@ func TestShutdownFlushFailureReturnsError(t *testing.T) {
 	}
 	if err := chain.VerifySnapshot(all[0], keys.Public); err != nil {
 		t.Fatalf("flushed snapshot does not verify: %v", err)
+	}
+}
+
+func TestExportSameSecondDoesNotOverwrite(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	thesis := t.TempDir()
+	if err := NewInitCmd().Execute(); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := chain.LoadKeys(filepath.Join(home, ".draftproof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(thesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWatcher(thesis, st, keys, 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ch1.md", "ch2.md"} {
+		path := filepath.Join(thesis, name)
+		if err := os.WriteFile(path, []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.capture(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stampOf := func(name string) string {
+		name = strings.TrimPrefix(name, "receipt-")
+		if len(name) >= 15 {
+			return name[:15]
+		}
+		return name
+	}
+
+	var outDir string
+	var dpbNames, htmlNames []string
+	for attempt := 0; attempt < 5; attempt++ {
+		outDir = t.TempDir()
+		now := time.Now()
+		if now.Nanosecond() > int(300*time.Millisecond) {
+			time.Sleep(time.Until(now.Truncate(time.Second).Add(time.Second)))
+		}
+		for _, doc := range []string{"ch1", "ch2"} {
+			var out bytes.Buffer
+			c := NewExportCmd()
+			c.SetOut(&out)
+			c.SetArgs([]string{thesis, "--doc", doc, "--out", outDir})
+			if err := c.Execute(); err != nil {
+				t.Fatalf("export --doc %s: %v (%s)", doc, err, out.String())
+			}
+			if !strings.Contains(out.String(), "写入 ") {
+				t.Fatalf("export must print written paths: %s", out.String())
+			}
+		}
+		entries, err := os.ReadDir(outDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dpbNames, htmlNames = nil, nil
+		for _, e := range entries {
+			switch {
+			case strings.HasSuffix(e.Name(), ".dpb"):
+				dpbNames = append(dpbNames, e.Name())
+			case strings.HasSuffix(e.Name(), ".html"):
+				htmlNames = append(htmlNames, e.Name())
+			}
+		}
+		if len(dpbNames) != 2 || len(htmlNames) != 2 {
+			t.Fatalf("expected two .dpb and two .html files, got dpb=%v html=%v", dpbNames, htmlNames)
+		}
+		if stampOf(dpbNames[0]) == stampOf(dpbNames[1]) || attempt == 4 {
+			break
+		}
+	}
+
+	htmlSet := map[string]bool{}
+	for _, n := range htmlNames {
+		htmlSet[n] = true
+	}
+	var docPaths []string
+	for _, n := range dpbNames {
+		r, err := report.LoadReceipt(filepath.Join(outDir, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := report.VerifyReceipt(r); !res.OK {
+			t.Fatalf("receipt %s must verify: %+v", n, res)
+		}
+		docPaths = append(docPaths, r.Doc.Path)
+		htmlName := strings.TrimSuffix(n, ".dpb") + ".html"
+		if !htmlSet[htmlName] {
+			t.Fatalf("missing matching html %s for %s (html: %v)", htmlName, n, htmlNames)
+		}
+	}
+	sort.Strings(docPaths)
+	if len(docPaths) != 2 || docPaths[0] != "ch1.md" || docPaths[1] != "ch2.md" {
+		t.Fatalf("expected receipts for ch1.md and ch2.md, got %v", docPaths)
+	}
+}
+
+func TestExportRefusesToClobberExistingTarget(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	thesis := t.TempDir()
+	if err := NewInitCmd().Execute(); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := chain.LoadKeys(filepath.Join(home, ".draftproof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(thesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWatcher(thesis, st, keys, 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := filepath.Join(thesis, "thesis.md")
+	if err := os.WriteFile(doc, []byte("# thesis\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.capture(doc); err != nil {
+		t.Fatal(err)
+	}
+	shortID := chain.DocID("thesis.md")[:8]
+
+	cases := []struct {
+		name      string
+		precreate []string
+	}{
+		{name: "dpb", precreate: []string{".dpb"}},
+		{name: "html", precreate: []string{".html"}},
+		{name: "both", precreate: []string{".dpb", ".html"}},
+	}
+	const sentinel = "existing receipt must not be truncated"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for attempt := 0; attempt < 5; attempt++ {
+				outDir := t.TempDir()
+				now := time.Now()
+				if now.Nanosecond() > int(250*time.Millisecond) {
+					time.Sleep(time.Until(now.Truncate(time.Second).Add(time.Second)))
+					now = time.Now()
+				}
+				base := "receipt-" + now.Format("20060102-150405") + "-" + shortID
+				for _, ext := range tc.precreate {
+					if err := os.WriteFile(filepath.Join(outDir, base+ext), []byte(sentinel), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var out bytes.Buffer
+				c := NewExportCmd()
+				c.SetOut(&out)
+				c.SetArgs([]string{thesis, "--out", outDir})
+				if err := c.Execute(); err != nil {
+					t.Fatalf("export: %v (%s)", err, out.String())
+				}
+				if !strings.Contains(out.String(), base+"-2.dpb") {
+					continue // export crossed into the next second; retry
+				}
+				for _, ext := range tc.precreate {
+					got, err := os.ReadFile(filepath.Join(outDir, base+ext))
+					if err != nil {
+						t.Fatalf("pre-existing %s vanished: %v", ext, err)
+					}
+					if string(got) != sentinel {
+						t.Fatalf("pre-existing %s was truncated/changed: %q", ext, got)
+					}
+				}
+				for _, ext := range []string{".dpb", ".html"} {
+					if _, err := os.Stat(filepath.Join(outDir, base+"-2"+ext)); err != nil {
+						t.Fatalf("expected new receipt %s: %v", base+"-2"+ext, err)
+					}
+				}
+				if len(tc.precreate) == 1 && tc.precreate[0] == ".html" {
+					if _, err := os.Stat(filepath.Join(outDir, base+".dpb")); !os.IsNotExist(err) {
+						t.Fatalf("failed attempt must not leave %s behind", base+".dpb")
+					}
+				}
+				r, err := report.LoadReceipt(filepath.Join(outDir, base+"-2.dpb"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res := report.VerifyReceipt(r); !res.OK {
+					t.Fatalf("new receipt must verify: %+v", res)
+				}
+				return
+			}
+			t.Fatal("could not land export in the same second as the pre-created target")
+		})
 	}
 }

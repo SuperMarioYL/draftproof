@@ -425,3 +425,136 @@ func TestVerifyAcceptsV020StatsForSubChain(t *testing.T) {
 		t.Fatal("a stats total matching no known accounting rule must fail")
 	}
 }
+
+// Regression: VerifyReceipt never compared Receipt.Sessions with the sessions
+// recomputed from the snapshots, so a re-signed receipt with a fabricated
+// session table still verified PASS.
+func TestVerifyRejectsInconsistentSessions(t *testing.T) {
+	k := testKeys(t)
+	snaps := fakeWritingSim(t, k, 8)
+	r, err := BuildReceipt(snaps, k, time.Time{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !VerifyReceipt(r).OK {
+		t.Fatal("clean receipt control must verify")
+	}
+
+	bad := *r
+	bad.Sessions = append([]Session(nil), r.Sessions...)
+	bad.Sessions[0].Start = bad.Sessions[0].Start.Add(-48 * time.Hour)
+	bad.Sessions[0].End = bad.Sessions[0].Start.Add(5 * time.Hour)
+	bad.Sessions[0].Snapshots = 999
+	bad.Sessions[0].BytesAdded = 123456
+	resign(t, &bad, k)
+	res := VerifyReceipt(&bad)
+	if res.OK || res.SessionsConsistent {
+		t.Fatalf("fabricated sessions must fail: %+v", res)
+	}
+	if len(res.EnvelopeProblems) == 0 {
+		t.Fatal("inconsistent sessions must add an envelope problem")
+	}
+}
+
+func TestVerifyRejectsNilSessions(t *testing.T) {
+	k := testKeys(t)
+	snaps := fakeWritingSim(t, k, 8)
+	r, err := BuildReceipt(snaps, k, time.Time{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := *r
+	bad.Sessions = nil
+	resign(t, &bad, k)
+	res := VerifyReceipt(&bad)
+	if res.OK || res.SessionsConsistent {
+		t.Fatalf("a receipt with nil sessions must fail: %+v", res)
+	}
+	if len(res.EnvelopeProblems) == 0 {
+		t.Fatal("nil sessions must add an envelope problem")
+	}
+}
+
+// Compatibility: a v0.2.0 sub-chain receipt recorded baseline-first sessions
+// and stats. It must keep verifying as PASS.
+func TestVerifyAcceptsV020SessionsForSubChain(t *testing.T) {
+	k := testKeys(t)
+	snaps := fakeWritingSim(t, k, 5)
+	r, err := BuildReceipt(snaps, k, snaps[3].SavedAt, "2026-06-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := VerifyReceipt(r); !res.OK || !res.SessionsConsistent {
+		t.Fatalf("clean sub-chain control must verify: %+v", res)
+	}
+	legacy := *r
+	legacySessions := analyzeSessions(legacy.Snapshots, baselineFirstSnapshot)
+	legacy.Sessions = legacySessions
+	legacy.Stats = ComputeStats(legacy.Snapshots, legacySessions)
+	resign(t, &legacy, k)
+	res := VerifyReceipt(&legacy)
+	if !res.OK || !res.SessionsConsistent {
+		t.Fatalf("a v0.2.0 baseline-first sub-chain receipt must still verify: %+v", res)
+	}
+}
+
+// Regression: docMatchesSnapshots compared only the first and last snapshot,
+// so a receipt claiming thesis.md passed while a later snapshot signed
+// notes.md into the chain.
+func TestVerifyRejectsMixedDocSnapshots(t *testing.T) {
+	k := testKeys(t)
+	base := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	s1 := chain.Snapshot{
+		DocID: chain.DocID("thesis.md"), Path: "thesis.md", Seq: 1, SavedAt: base,
+		MonoNanos: int64(time.Minute), PrevHash: chain.GenesisPrevHash,
+		ContentHash: chain.HashBytes([]byte("thesis v1")), Size: 120,
+	}
+	if err := k.SignSnapshot(&s1); err != nil {
+		t.Fatal(err)
+	}
+	h1, err := s1.RecordHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2 := chain.Snapshot{
+		DocID: chain.DocID("notes.md"), Path: "notes.md", Seq: 2, SavedAt: base.Add(5 * time.Minute),
+		MonoNanos: int64(2 * time.Minute), PrevHash: h1,
+		ContentHash: chain.HashBytes([]byte("notes v1")), Size: 140,
+	}
+	if err := k.SignSnapshot(&s2); err != nil {
+		t.Fatal(err)
+	}
+	snaps := []chain.Snapshot{s1, s2}
+	sessions := AnalyzeSessions(snaps)
+	r := &Receipt{
+		Schema: ReceiptSchema,
+		Doc: DocInfo{
+			ID: chain.DocID("thesis.md"), Path: "thesis.md",
+			FirstSavedAt: s1.SavedAt, LastSavedAt: s2.SavedAt, SnapshotCount: 2,
+		},
+		Author: AuthorInfo{
+			PublicKey: hex.EncodeToString(k.Public), Fingerprint: chain.Fingerprint(k.Public),
+		},
+		ExportedAt: base.Add(time.Hour),
+		Snapshots:  snaps,
+		Sessions:   sessions,
+		Stats:      ComputeStats(snaps, sessions),
+	}
+	resign(t, r, k)
+	res := VerifyReceipt(r)
+	if res.OK || res.DocConsistent {
+		t.Fatalf("mixed-document snapshots must fail: %+v", res)
+	}
+	problems := strings.Join(res.EnvelopeProblems, "；")
+	if !strings.Contains(problems, "第 2 个快照") || !strings.Contains(problems, "doc_id/path") {
+		t.Fatalf("envelope problem must name the mismatching snapshot index, got %q", problems)
+	}
+
+	control, err := BuildReceipt(fakeWritingSim(t, k, 2), k, time.Time{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cres := VerifyReceipt(control); !cres.OK || !cres.DocConsistent {
+		t.Fatalf("same-document control must verify: %+v", cres)
+	}
+}

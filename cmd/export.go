@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,10 +24,11 @@ func NewExportCmd() *cobra.Command {
 		Short: "导出 .dpb 回执包 + 可打印 HTML 写作时间线",
 		Long: "从 <目录>/.draftproof/ 读取签名快照链，导出两个文件到 --out（默认当前目录）：\n" +
 			"\n" +
-			"  receipt-<时间戳>.dpb   自包含验签包（快照、会话、统计、作者公钥、回执签名；\n" +
-			"                         不含任何草稿内容，只有哈希与元数据）\n" +
-			"  receipt-<时间戳>.html  一页可打印写作时间线，可直接作为申诉材料附件\n" +
+			"  receipt-<时间戳>-<文档短id>.dpb   自包含验签包（快照、会话、统计、作者公钥、回执签名；\n" +
+			"                                  不含任何草稿内容，只有哈希与元数据）\n" +
+			"  receipt-<时间戳>-<文档短id>.html  一页可打印写作时间线，可直接作为申诉材料附件\n" +
 			"\n" +
+			"同名回执已存在时自动加数字后缀，绝不覆盖已有文件。\n" +
 			"--since 只导出某时刻之后的连续子链；默认导出完整链。\n" +
 			"目录里有多个文档时用 --doc 按路径片段选择。",
 		Args: cobra.MaximumNArgs(1),
@@ -95,18 +97,7 @@ func NewExportCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				stamp := r.ExportedAt.Format("20060102-150405")
-				dpbPath := filepath.Join(outDir, "receipt-"+stamp+".dpb")
-				htmlPath := filepath.Join(outDir, "receipt-"+stamp+".html")
-				if err := r.WriteFile(dpbPath); err != nil {
-					return err
-				}
-				htmlFile, err := os.Create(htmlPath)
-				if err != nil {
-					return err
-				}
-				err = report.RenderHTML(htmlFile, r, c.Root().Version)
-				htmlFile.Close()
+				dpbPath, htmlPath, err := writeReceiptPair(outDir, receiptBaseName(r), r, c.Root().Version)
 				if err != nil {
 					return err
 				}
@@ -159,4 +150,58 @@ func docPathList(grouped map[string][]chain.Snapshot, ids []string) string {
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ", ")
+}
+
+// receiptBaseName builds the shared basename of one export's .dpb/.html pair.
+// The timestamp is paired with a short document identifier so two exports in
+// the same second for different documents cannot collide; same-name collisions
+// (such as a full export followed by a --since export of one document) are
+// still allocated a distinct suffix by writeReceiptPair.
+func receiptBaseName(r *report.Receipt) string {
+	shortID := r.Doc.ID
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	return "receipt-" + r.ExportedAt.Format("20060102-150405") + "-" + shortID
+}
+
+// writeReceiptPair writes a matching .dpb/.html pair under a shared basename.
+// Both targets are created exclusively so an existing receipt is never
+// truncated: on a name collision it removes anything it just created and
+// retries with a numeric suffix.
+func writeReceiptPair(outDir, base string, r *report.Receipt, toolVersion string) (dpbPath, htmlPath string, err error) {
+	for n := 1; ; n++ {
+		stem := base
+		if n > 1 {
+			stem = fmt.Sprintf("%s-%d", base, n)
+		}
+		dpbPath = filepath.Join(outDir, stem+".dpb")
+		if err := r.WriteFile(dpbPath); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return "", "", err
+		}
+		htmlPath = filepath.Join(outDir, stem+".html")
+		htmlFile, err := os.OpenFile(htmlPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			os.Remove(dpbPath)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return "", "", err
+		}
+		if err := report.RenderHTML(htmlFile, r, toolVersion); err != nil {
+			htmlFile.Close()
+			os.Remove(htmlPath)
+			os.Remove(dpbPath)
+			return "", "", err
+		}
+		if err := htmlFile.Close(); err != nil {
+			os.Remove(htmlPath)
+			os.Remove(dpbPath)
+			return "", "", err
+		}
+		return dpbPath, htmlPath, nil
+	}
 }
