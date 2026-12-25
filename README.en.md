@@ -9,7 +9,7 @@
 **Locally signed writing-process provenance: every save joins an ed25519 hash chain, so when an AIGC detector flags your paper, you hand over a receipt that can be verified offline.**
 
 [![CI](https://github.com/SuperMarioYL/draftproof/actions/workflows/ci.yml/badge.svg)](https://github.com/SuperMarioYL/draftproof/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.0-A149C5)](https://github.com/SuperMarioYL/draftproof/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0-A149C5)](https://github.com/SuperMarioYL/draftproof/releases)
 [![Go](https://img.shields.io/badge/go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-MIT-A149C5)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-win%20%7C%20macOS%20%7C%20linux-7d8590)](https://github.com/SuperMarioYL/draftproof/releases)
@@ -85,7 +85,7 @@ Those five commands are the entire current interface. `examples/demo-tamper-reje
 
 ## <img src="assets/icons/video.svg" width="22" alt=""> Recorded demo
 
-The commands and outputs below are copied verbatim from a real run on 2026-09-13 (v0.1.0, fully offline); the full record lives in [docs/demo-results.json](docs/demo-results.json). The demo accelerates with `--debounce 700ms`; the shipped default is 5 seconds. (Console labels are in Chinese — the tool's primary audience is Chinese degree offices.)
+The commands and outputs below are copied verbatim from a real run on 2026-09-13 (v0.1.0, fully offline; since v0.4.0 exported receipt names append a short document id, while commands and output structure are unchanged); the full record lives in [docs/demo-results.json](docs/demo-results.json). The demo accelerates with `--debounce 700ms`; the shipped default is 5 seconds. (Console labels are in Chinese — the tool's primary audience is Chinese degree offices.)
 
 ![watch captures writing, export emits the receipt, verify PASSes; after tampering one snapshot, verify FAILs and localizes the breakpoint](docs/demo-tamper-reject.gif)
 
@@ -194,7 +194,8 @@ The workstation ships as an offline license file with bank transfer and VAT invo
 
 ## <img src="assets/icons/route.svg" width="22" alt=""> Roadmap
 
-- **v0.3.0 (current)**: init keys and key card; watch capturing signed snapshots; log writing timeline; export `.dpb` + printable HTML receipt; verify with offline breakpoint localization. This release hardens the receipt layer: verify re-derives the document range and stats from the snapshots (empty or self-contradictory receipts now FAIL), export validates the whole hash chain before signing and refuses to emit a receipt that verify is bound to reject, and `--since` sub-chains are labelled and byte-accounted truthfully. The tamper-reject demo is recorded.
+- **v0.4.0 (current)**: hardening for watch and receipt verification. watch ignores Word/WPS `~$` lock files and `.tmp`/`.swp` temporaries, resolves a symlinked watch root to its real directory and errors when nothing is watchable, allows only one watcher per directory (an exclusive lock so the hash chain cannot fork), and reports unreadable saves and failed shutdown flushes instead of silently losing them; verify recomputes and compares `sessions` field by field and checks every snapshot's doc id and path against the receipt, while export allocates collision-proof receipt names with a short document id and creates them exclusively so an existing receipt is never overwritten. Commands and receipt format remain compatible with v0.3.0.
+- **v0.3.0**: init keys and key card; watch capturing signed snapshots; log writing timeline; export `.dpb` + printable HTML receipt; verify with offline breakpoint localization. This release hardened the receipt layer: verify re-derives the document range and stats from the snapshots (empty or self-contradictory receipts now FAIL), export validates the whole hash chain before signing and refuses to emit a receipt that verify is bound to reject, and `--since` sub-chains are labelled and byte-accounted truthfully. The tamper-reject demo is recorded.
 - **v0.2.0**: fixed the last debounced save being dropped on watch shutdown and init silently replacing a corrupt author key (protecting the pre-registered fingerprint); bilingual product site launched.
 - **Not yet released**: the offline institutional verification workstation (batch verification, archive and search, review memos, air-gapped deployment) — the adjudication-side commercial direction, still outside this repository.
 - **Under long-term evaluation**: RFC 3161 remote timestamp anchoring (only on the premise of anchoring hashes, never draft content).

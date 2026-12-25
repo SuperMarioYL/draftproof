@@ -1,14 +1,14 @@
 ---
 name: draftproof
 description: 本地签名的写作过程存证（provenance）。在写作会话中记录每次保存的 ed25519 签名哈希链快照，被 AIGC 检测误判时导出可离线验签的回执。与「消除 AI 痕迹」类 skill 相反：只如实记录，不改写一个字，AI 协作的段落会被诚实标记。
-version: 0.3.0-draft
+version: 0.4.0-draft
 license: MIT
 ---
 
 # DraftProof — provenance Agent Skill（草稿）
 
-> **状态：CLI 已发布 v0.3.0，Skill 封装仍待宿主验证。**
-> 本文件描述的 CLI 能力（init / watch / log / export / verify）已在 v0.3.0 实现并通过测试；
+> **状态：CLI 已发布 v0.4.0，Skill 封装仍待宿主验证。**
+> 本文件描述的 CLI 能力（init / watch / log / export / verify）已在 v0.4.0 实现并通过测试；
 > 但本 Skill 封装**尚未**在国产模型 agent 宿主（Qwen / GLM / DeepSeek 生态）上安装验证，
 > 交互协议以 CLI 为准。宿主验证完成前，请把本文件当作 CLI 使用说明。
 
@@ -68,5 +68,5 @@ draftproof verify <receipt-*.dpb>
 ## 已知限制
 
 - 当前版本仅单机单作者；多设备/团队签名在路线图外；
-- `watch` 只追踪 `.docx/.md/.tex`（不区分大小写），忽略 `~$` 锁文件与 `.tmp`；
+- `watch` 只追踪 `.docx/.md/.tex`（不区分大小写），忽略 `~$` 锁文件与 `.tmp`/`.swp` 临时文件；同一目录只允许一个 `watch`；
 - 演示脚本 `examples/demo-tamper-reject.py` 可在隔离 HOME 下完整复现「篡改即翻红」。

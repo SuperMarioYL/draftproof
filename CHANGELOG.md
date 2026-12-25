@@ -3,6 +3,36 @@
 Notable changes to DraftProof. Versions follow SemVer; each release ships
 goreleaser binaries for Linux, macOS and Windows on the GitHub releases page.
 
+## v0.4.0 — 2026-12-26
+
+### Fixed
+
+- `watch` ignores Word/WPS `~$` lock files and `.tmp`/`.swp` temporaries by
+  matching the basename of each event path, so a lock file no longer enters the
+  store as a second document that made single-document `export` fail.
+- `watch` resolves a symlinked watch root with `filepath.EvalSymlinks` and
+  fails when no directory would actually be watched, instead of running
+  silently with zero captures.
+- `watch` takes an exclusive OS lock on `.draftproof/watch.lock`; a second
+  watcher on the same directory fails with a clear already-running error
+  instead of forking the hash chain.
+- `watch` returns every non-ENOENT read error during capture and reports it on
+  stderr instead of silently dropping the save.
+- A failed final-flush capture at shutdown now returns an error and a non-zero
+  exit status, with every pending save still attempted.
+- `verify` recomputes the session breakdown from the snapshots and rejects
+  receipts whose `sessions` disagree with it, and requires every snapshot's
+  signed doc id and path to match the receipt's document block.
+- `export` allocates collision-proof receipt names (timestamp plus a short
+  document id) and writes the `.dpb` and `.html` pair create-exclusively, so
+  two exports in the same second never overwrite an earlier receipt.
+
+### Changed
+
+- Version surfaces unified at 0.4.0; exported receipt names gain a short
+  document id (`receipt-<timestamp>-<doc-id>.dpb/.html`). Existing commands and
+  the receipt format remain compatible with v0.3.0.
+
 ## v0.3.0 — 2026-11-22
 
 ### Fixed

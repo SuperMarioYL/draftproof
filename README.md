@@ -9,7 +9,7 @@
 **本地签名的写作过程存证：每次保存进入 ed25519 哈希链，被 AIGC 检测误判时，递出一份可离线验签的写作过程回执。**
 
 [![CI](https://github.com/SuperMarioYL/draftproof/actions/workflows/ci.yml/badge.svg)](https://github.com/SuperMarioYL/draftproof/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.3.0-A149C5)](https://github.com/SuperMarioYL/draftproof/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0-A149C5)](https://github.com/SuperMarioYL/draftproof/releases)
 [![Go](https://img.shields.io/badge/go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-MIT-A149C5)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-win%20%7C%20macOS%20%7C%20linux-7d8590)](https://github.com/SuperMarioYL/draftproof/releases)
@@ -85,7 +85,7 @@ draftproof verify receipt-*.dpb   # 学位办侧：离线复核，零安装零�
 
 ## <img src="assets/icons/video.svg" width="22" alt=""> 实际 Demo
 
-下面的命令与输出复制自 2026-09-13 的一次真实运行（v0.1.0，全程离线），完整记录见 [docs/demo-results.json](docs/demo-results.json)。演示用 `--debounce 700ms` 加速，日常默认 5 秒防抖。
+下面的命令与输出复制自 2026-09-13 的一次真实运行（v0.1.0，全程离线；v0.4.0 起回执文件名追加了文档短标识，命令与输出结构不变），完整记录见 [docs/demo-results.json](docs/demo-results.json)。演示用 `--debounce 700ms` 加速，日常默认 5 秒防抖。
 
 ![watch 捕获写作、export 导出回执、verify PASS，篡改一个快照后 verify FAIL 并定位断点](docs/demo-tamper-reject.gif)
 
@@ -194,7 +194,8 @@ FAIL 检测到篡改
 
 ## <img src="assets/icons/route.svg" width="22" alt=""> 路线图
 
-- **v0.3.0（当前）**：init 密钥与密钥卡、watch 签名快照捕获、log 写作时间线、export `.dpb` + 可打印 HTML 回执、verify 离线复核与断点定位。本版加固回执层：verify 由快照重算文档范围与统计（空回执、自相矛盾的回执一律 FAIL），export 在签名前校验整条哈希链、拒绝导出注定无法通过 verify 的回执，`--since` 子链的范围标注与字节增量口径如实。篡改即翻红演示已录制。
+- **v0.4.0（当前）**：加固 watch 与回执校验。watch 忽略 Word/WPS `~$` 锁文件与 `.tmp`/`.swp` 临时文件，符号链接目录监听解析到真实目录、没有可监听目录时直接报错，同一目录只允许一个 watch（独占锁，拒绝分叉哈希链），文件读取失败与关闭时写盘失败都会明确报错而不是静默丢保存；verify 逐字段核对 `sessions` 并要求每条快照的 doc_id/path 与回执文档一致；export 使用带文档短标识的防冲突回执名，独占创建、绝不覆盖已有回执。命令、回执格式与 v0.3.0 兼容。
+- **v0.3.0**：init 密钥与密钥卡、watch 签名快照捕获、log 写作时间线、export `.dpb` + 可打印 HTML 回执、verify 离线复核与断点定位。本版加固回执层：verify 由快照重算文档范围与统计（空回执、自相矛盾的回执一律 FAIL），export 在签名前校验整条哈希链、拒绝导出注定无法通过 verify 的回执，`--since` 子链的范围标注与字节增量口径如实。篡改即翻红演示已录制。
 - **v0.2.0**：修复 watch 关闭时丢弃防抖窗口内的最后一次保存、init 拒绝静默重造损坏的作者密钥（保护预登记指纹）；双语产品站上线。
 - **尚未发布**：院校版离线验签工作站（批量验签、归档检索、复核意见单、气隙部署）——裁决侧商业化方向，仍不在本仓库范围。
 - **长期评估中**：RFC 3161 远程时间戳锚定（仅在「不上传草稿内容、只锚定哈希」的前提下）。

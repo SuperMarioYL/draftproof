@@ -33,15 +33,15 @@ func fmtDur(d time.Duration) string {
 func writeTimeline(w io.Writer, snaps []chain.Snapshot) {
 	doc := snaps[0]
 	fmt.Fprintf(w, "写作时间线 · %s（doc %s…）\n", doc.Path, doc.DocID[:12])
-	stats := report.ComputeStats(snaps, nil)
+	sessions := report.AnalyzeSessions(snaps)
+	stats := report.ComputeStats(snaps, sessions)
 	fmt.Fprintf(w, "  快照 %d · %s → %s · 跨度 %s · 会话 %d\n\n",
 		stats.SnapshotCount,
 		stats.FirstSavedAt.Format("2006-01-02 15:04"),
 		stats.LastSavedAt.Format("2006-01-02 15:04"),
 		fmtDur(stats.LastSavedAt.Sub(stats.FirstSavedAt)),
-		len(report.AnalyzeSessions(snaps)))
+		stats.SessionCount)
 
-	sessions := report.AnalyzeSessions(snaps)
 	for i, sess := range sessions {
 		fmt.Fprintf(w, "  会话 %-2d %s → %s  %-7s 快照 %-3d 增量 %s\n",
 			sess.Index,
