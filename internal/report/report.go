@@ -344,21 +344,19 @@ func VerifyReceipt(r *Receipt) Result {
 
 	// The envelope signature already covers stats and sessions, but recomputing
 	// them from the snapshots also catches malformed receipts produced by buggy
-	// tools or a re-signed receipt with fabricated numbers.
+	// tools or a re-signed receipt with fabricated numbers. The stats and the
+	// session table must agree with the SAME accounting rule: either both follow
+	// the current rule or both follow the v0.2.0 baseline-first rule (for --since
+	// receipts already in the wild). A mix of the two is self-contradictory.
 	sessions := AnalyzeSessions(r.Snapshots)
-	recomputed := ComputeStats(r.Snapshots, sessions)
-	res.StatsConsistent = statsEqual(recomputed, r.Stats)
+	res.StatsConsistent = statsEqual(ComputeStats(r.Snapshots, sessions), r.Stats)
 	res.SessionsConsistent = sessionsEqual(sessions, r.Sessions)
 	if !res.StatsConsistent || !res.SessionsConsistent {
-		// v0.2.0 credited the first snapshot of a --since export; those receipts
-		// are already in the wild and must not be reported as tampered.
 		legacySessions := analyzeSessions(r.Snapshots, baselineFirstSnapshot)
-		if !res.StatsConsistent {
-			legacy := ComputeStats(r.Snapshots, legacySessions)
-			res.StatsConsistent = statsEqual(legacy, r.Stats)
-		}
-		if !res.SessionsConsistent {
-			res.SessionsConsistent = sessionsEqual(legacySessions, r.Sessions)
+		legacyStats := ComputeStats(r.Snapshots, legacySessions)
+		if statsEqual(legacyStats, r.Stats) && sessionsEqual(legacySessions, r.Sessions) {
+			res.StatsConsistent = true
+			res.SessionsConsistent = true
 		}
 	}
 	if !res.StatsConsistent {
@@ -399,13 +397,6 @@ func docConsistencyProblem(r *Receipt) string {
 		}
 	}
 	return ""
-}
-
-// docMatchesSnapshots reports whether the receipt's doc block is exactly what
-// the enclosed snapshots imply, including that every snapshot belongs to the
-// claimed document.
-func docMatchesSnapshots(r *Receipt) bool {
-	return docConsistencyProblem(r) == ""
 }
 
 func statsEqual(a, b Stats) bool {

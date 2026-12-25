@@ -412,7 +412,9 @@ func TestVerifyAcceptsV020StatsForSubChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := *r
-	legacy.Stats.TotalBytesAdded += legacy.Snapshots[0].Size // the v0.2.0 rule
+	legacySessions := analyzeSessions(legacy.Snapshots, baselineFirstSnapshot)
+	legacy.Sessions = legacySessions
+	legacy.Stats = ComputeStats(legacy.Snapshots, legacySessions) // the v0.2.0 rule
 	resign(t, &legacy, k)
 	if res := VerifyReceipt(&legacy); !res.OK {
 		t.Fatalf("a v0.2.0-accounted sub-chain receipt must still verify: %+v", res)
@@ -423,6 +425,37 @@ func TestVerifyAcceptsV020StatsForSubChain(t *testing.T) {
 	resign(t, &bad, k)
 	if VerifyReceipt(&bad).OK {
 		t.Fatal("a stats total matching no known accounting rule must fail")
+	}
+}
+
+// Regression: the v0.2.0 compatibility fallback checked Stats and Sessions
+// independently, so a re-signed sub-chain receipt mixing current-rule Stats with
+// legacy Sessions (or vice versa) verified PASS despite contradicting itself.
+func TestVerifyRejectsHybridAccounting(t *testing.T) {
+	k := testKeys(t)
+	snaps := fakeWritingSim(t, k, 5)
+	r, err := BuildReceipt(snaps, k, snaps[3].SavedAt, "2026-06-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := VerifyReceipt(r); !res.OK {
+		t.Fatalf("clean sub-chain control must verify: %+v", res)
+	}
+
+	legacySessions := analyzeSessions(r.Snapshots, baselineFirstSnapshot)
+
+	legacyStatsOnly := *r
+	legacyStatsOnly.Stats = ComputeStats(r.Snapshots, legacySessions)
+	resign(t, &legacyStatsOnly, k)
+	if res := VerifyReceipt(&legacyStatsOnly); res.OK || res.StatsConsistent || len(res.EnvelopeProblems) == 0 {
+		t.Fatalf("legacy stats with current sessions must fail: %+v", res)
+	}
+
+	legacySessionsOnly := *r
+	legacySessionsOnly.Sessions = legacySessions
+	resign(t, &legacySessionsOnly, k)
+	if res := VerifyReceipt(&legacySessionsOnly); res.OK || res.SessionsConsistent || len(res.EnvelopeProblems) == 0 {
+		t.Fatalf("current stats with legacy sessions must fail: %+v", res)
 	}
 }
 
