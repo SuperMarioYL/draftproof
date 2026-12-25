@@ -9,30 +9,30 @@
 <text x="46" y="152" font-size="66" fill="url(#brand)" font-weight="700">DraftProof</text>
 <text x="50" y="212" fill="#211630" font-size="23">每次保存，都是一条可验签的证据。</text>
 <text x="50" y="240" fill="#6a5e88" font-size="14">草稿一个字节都不出本机；被误判时，递出的是学位办可机器复核的写作过程回执。</text>
-<rect x="50" y="274" width="128" height="30" rx="8" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.2"/><text x="114" y="293" text-anchor="middle" font-size="12" fill="#211630">ed25519 哈希链</text><rect x="188" y="274" width="104" height="30" rx="8" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.2"/><text x="240" y="293" text-anchor="middle" font-size="12" fill="#211630">离线验签</text><rect x="302" y="274" width="88" height="30" rx="8" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.2"/><text x="346" y="293" text-anchor="middle" font-size="12" fill="#211630">零网络</text><rect x="836" y="84" width="128" height="92" rx="10" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.4"/>
-<text x="900" y="108" text-anchor="middle" font-size="14" font-weight="600" fill="#211630">回执 .dpb</text>
-<text x="900" y="126" text-anchor="middle" font-size="11" fill="#6a5e88">离线可复核</text>
-<path d="M876 118l6 7 11-14" fill="none" stroke="#1a7f37" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="900" y="150" text-anchor="middle" font-size="10.5" fill="#6a5e88">sha256 · ed25519</text>
+<rect x="50" y="274" width="128" height="30" rx="8" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.2"/><text x="114" y="293" text-anchor="middle" font-size="12" fill="#211630">ed25519 哈希链</text><rect x="188" y="274" width="104" height="30" rx="8" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.2"/><text x="240" y="293" text-anchor="middle" font-size="12" fill="#211630">离线验签</text><rect x="302" y="274" width="88" height="30" rx="8" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.2"/><text x="346" y="293" text-anchor="middle" font-size="12" fill="#211630">零网络</text><rect x="836" y="60" width="128" height="88" rx="10" fill="#fcf7fe" stroke="#ebcbf7" stroke-width="1.4"/>
+<text x="900" y="84" text-anchor="middle" font-size="14" font-weight="600" fill="#211630">回执 .dpb</text>
+<text x="900" y="102" text-anchor="middle" font-size="11" fill="#6a5e88">离线可复核</text>
+<path d="M846 96l6 7 11-14" fill="none" stroke="#1a7f37" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="900" y="126" text-anchor="middle" font-size="10.5" fill="#6a5e88">sha256 · ed25519</text>
 <path d="M642 306L724 236" fill="none" stroke="#a149c5" stroke-width="1.4" marker-end="url(#arrow)"/>
 <path d="M642 306L724 236" class="flow" fill="none" stroke="#ab4f94" stroke-width="2"/>
 <path d="M724 236L806 268" fill="none" stroke="#a149c5" stroke-width="1.4" marker-end="url(#arrow)"/>
 <path d="M724 236L806 268" class="flow" fill="none" stroke="#ab4f94" stroke-width="2"/>
 <path d="M806 268L872 176" fill="none" stroke="#a149c5" stroke-width="1.4" marker-end="url(#arrow)"/>
 <path d="M806 268L872 176" class="flow" fill="none" stroke="#ab4f94" stroke-width="2"/>
-<path d="M872 176L898 180" fill="none" stroke="#a149c5" stroke-width="1.4" marker-end="url(#arrow)"/>
-<path d="M872 176L898 180" class="flow" fill="none" stroke="#ab4f94" stroke-width="2"/>
+<path d="M881 167L899 150" fill="none" stroke="#a149c5" stroke-width="1.4" marker-end="url(#arrow)"/>
+<path d="M881 167L899 150" class="flow" fill="none" stroke="#ab4f94" stroke-width="2"/>
 <circle cx="642" cy="306" r="12" fill="#a149c5" opacity=".5" filter="url(#glow)"/>
 <circle class="pulse" style="animation-delay:0.0s" cx="642" cy="306" r="3.5" fill="#796997"/>
 <text x="642" y="332" text-anchor="middle" font-size="10.5" fill="#6a5e88">保存 #1  14:02</text>
 <circle cx="724" cy="236" r="12" fill="#a149c5" opacity=".5" filter="url(#glow)"/>
 <circle class="pulse" style="animation-delay:0.9s" cx="724" cy="236" r="3.5" fill="#796997"/>
-<text x="724" y="262" text-anchor="middle" font-size="10.5" fill="#6a5e88">保存 #2  15:40</text>
+<text x="724" y="214" text-anchor="middle" font-size="10.5" fill="#6a5e88">保存 #2  15:40</text>
 <circle cx="806" cy="268" r="12" fill="#a149c5" opacity=".5" filter="url(#glow)"/>
 <circle class="pulse" style="animation-delay:1.8s" cx="806" cy="268" r="3.5" fill="#796997"/>
 <text x="806" y="294" text-anchor="middle" font-size="10.5" fill="#6a5e88">保存 #3  21:18</text>
 <circle cx="872" cy="176" r="12" fill="#a149c5" opacity=".5" filter="url(#glow)"/>
 <circle class="pulse" style="animation-delay:2.7s" cx="872" cy="176" r="3.5" fill="#796997"/>
-<text x="872" y="154" text-anchor="middle" font-size="10.5" fill="#6a5e88">保存 #4  23:05</text>
+<text x="844" y="198" text-anchor="end" font-size="10.5" fill="#6a5e88">保存 #4  23:05</text>
 <text x="770" y="352" text-anchor="middle" font-size="11.5" fill="#6a5e88">任何编辑器的保存（Word · WPS · Typora · VS Code）</text>
 </svg>
