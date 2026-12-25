@@ -139,9 +139,16 @@ func Heads(snapshots []chain.Snapshot) (map[string]DocState, error) {
 
 // WalkWatchable lists directories under root that should be watched:
 // everything except hidden directories (which includes the store itself).
+// The root is resolved with EvalSymlinks first so a symlinked watch root is
+// walked as the real directory it points to.
 func WalkWatchable(root string) ([]string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	root = resolved
 	var dirs []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,14 +30,61 @@ const DefaultDebounce = 5 * time.Second
 var watchExts = map[string]bool{".docx": true, ".md": true, ".tex": true}
 
 func eligible(name string) bool {
-	n := strings.ToLower(name)
-	if strings.HasPrefix(n, "~$") { // Word/WPS lock files
+	base := strings.ToLower(filepath.Base(name))
+	if strings.HasPrefix(base, "~$") { // Word/WPS lock files
 		return false
 	}
-	if strings.HasSuffix(n, ".tmp") || strings.HasSuffix(n, ".swp") {
+	if strings.HasSuffix(base, ".tmp") || strings.HasSuffix(base, ".swp") {
 		return false
 	}
-	return watchExts[filepath.Ext(n)]
+	return watchExts[filepath.Ext(base)]
+}
+
+// canonicalPath resolves a path to an absolute, symlink-free path.
+func canonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// resolveWatchDir validates a watch argument as an existing directory and
+// resolves symlinks. fsnotify and WalkDir need a real directory: a symlinked
+// root would otherwise be lstat'ed as a non-directory and watched with zero
+// entries.
+func resolveWatchDir(arg string) (string, error) {
+	dir, err := canonicalPath(arg)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("目录不存在: %s", arg)
+		}
+		return "", err
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("目录不存在: %s", arg)
+	}
+	return dir, nil
+}
+
+// relativeTo computes path relative to root. If path reaches root through an
+// unresolved symlink component (for example /var vs /private/var on macOS),
+// retry with the resolved path so equivalent root aliases keep the same
+// document identity.
+func relativeTo(root, path string) (string, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
+			if r, e := filepath.Rel(root, resolved); e == nil {
+				rel = r
+			}
+		}
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // watcher captures qualifying saves under one directory into the store.
@@ -61,6 +109,10 @@ type watcher struct {
 }
 
 func newWatcher(dir string, st *store.Store, keys *chain.AuthorKeys, debounce time.Duration) (*watcher, error) {
+	resolved, err := canonicalPath(dir)
+	if err != nil {
+		return nil, err
+	}
 	all, err := st.LoadAll()
 	if err != nil {
 		return nil, err
@@ -70,7 +122,7 @@ func newWatcher(dir string, st *store.Store, keys *chain.AuthorKeys, debounce ti
 		return nil, err
 	}
 	return &watcher{
-		dir: dir, st: st, keys: keys, heads: heads, debounce: debounce,
+		dir: resolved, st: st, keys: keys, heads: heads, debounce: debounce,
 		processStart: time.Now(),
 		timers:       make(map[string]*time.Timer),
 		ready:        make(map[string]bool),
@@ -139,13 +191,15 @@ func (w *watcher) stopPending() []string {
 func (w *watcher) capture(absPath string) error {
 	data, err := os.ReadFile(absPath)
 	if err != nil {
-		return nil // editor removed the file between event and capture
+		if os.IsNotExist(err) {
+			return nil // editor removed the file between event and capture
+		}
+		return fmt.Errorf("读取 %s 失败: %w", absPath, err)
 	}
-	rel, err := filepath.Rel(w.dir, absPath)
+	rel, err := relativeTo(w.dir, absPath)
 	if err != nil {
 		return err
 	}
-	rel = filepath.ToSlash(rel)
 	docID := chain.DocID(rel)
 	contentHash := chain.HashBytes(data)
 	head := w.heads[docID]
@@ -189,20 +243,24 @@ func (w *watcher) runWatch(ctx context.Context, out io.Writer) error {
 	}
 	defer fw.Close()
 
-	addTree := func(root string) error {
+	addTree := func(root string) (int, error) {
 		dirs, err := store.WalkWatchable(root)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		for _, d := range dirs {
+		for i, d := range dirs {
 			if err := fw.Add(d); err != nil {
-				return err
+				return i, err
 			}
 		}
-		return nil
+		return len(dirs), nil
 	}
-	if err := addTree(w.dir); err != nil {
+	watched, err := addTree(w.dir)
+	if err != nil {
 		return err
+	}
+	if watched == 0 {
+		return fmt.Errorf("没有可监听的目录: %s", w.dir)
 	}
 
 	fmt.Fprintf(out, "[draftproof] watch %s — 追踪 .docx/.md/.tex（任何编辑器的保存都会被捕获）\n", w.dir)
@@ -219,24 +277,24 @@ func (w *watcher) runWatch(ctx context.Context, out io.Writer) error {
 			// version the author needs. stopPending guarantees no timer
 			// callback can re-arm ready afterwards; captures stay on this
 			// goroutine, so nothing races with the chain head.
-			w.capturePaths(w.stopPending())
+			flushErr := w.capturePaths(w.stopPending())
 			fmt.Fprintf(out, "[draftproof] 结束：本次新增 %d 个快照，存证库 %s\n",
 				atomic.LoadInt64(&w.captured), w.st.Dir())
-			return nil
+			return flushErr
 		case err, ok := <-fw.Errors:
 			if !ok {
 				return nil
 			}
 			fmt.Fprintf(os.Stderr, "[draftproof] watch 错误: %v\n", err)
 		case <-w.wake:
-			w.capturePaths(w.takeReady())
+			_ = w.capturePaths(w.takeReady())
 		case ev, ok := <-fw.Events:
 			if !ok {
 				return nil
 			}
 			if ev.Op&(fsnotify.Create) != 0 {
 				if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
-					_ = addTree(ev.Name)
+					_, _ = addTree(ev.Name)
 					continue
 				}
 			}
@@ -252,13 +310,16 @@ func (w *watcher) runWatch(ctx context.Context, out io.Writer) error {
 }
 
 // capturePaths captures the given paths, reporting per-file failures without
-// stopping the rest.
-func (w *watcher) capturePaths(paths []string) {
+// stopping the rest, and returns the joined failures.
+func (w *watcher) capturePaths(paths []string) error {
+	var errs []error
 	for _, path := range paths {
 		if err := w.capture(path); err != nil {
 			fmt.Fprintf(os.Stderr, "[draftproof] %v\n", err)
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 func (w *watcher) countExisting() int {
@@ -267,6 +328,39 @@ func (w *watcher) countExisting() int {
 		n += int(h.LastSeq)
 	}
 	return n
+}
+
+// runWatchSession owns one watch run: resolve the root, take the exclusive
+// store lock, open the store and run until ctx ends. The lock is released on
+// every exit path, including startup errors.
+func runWatchSession(ctx context.Context, watchArg string, debounce time.Duration, out io.Writer) error {
+	dir, err := resolveWatchDir(watchArg)
+	if err != nil {
+		return err
+	}
+	lock, err := store.AcquireWatchLock(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+
+	keyDir, err := chain.DefaultKeyDir()
+	if err != nil {
+		return err
+	}
+	keys, err := chain.LoadKeys(keyDir)
+	if err != nil {
+		return fmt.Errorf("未找到作者密钥——请先运行 draftproof init")
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		return err
+	}
+	w, err := newWatcher(dir, st, keys, debounce)
+	if err != nil {
+		return err
+	}
+	return w.runWatch(ctx, out)
 }
 
 // NewWatchCmd implements `draftproof watch <dir>`.
@@ -283,33 +377,10 @@ func NewWatchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dir, err := filepath.Abs(args[0])
-			if err != nil {
-				return err
-			}
-			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-				return fmt.Errorf("目录不存在: %s", args[0])
-			}
-			keyDir, err := chain.DefaultKeyDir()
-			if err != nil {
-				return err
-			}
-			keys, err := chain.LoadKeys(keyDir)
-			if err != nil {
-				return fmt.Errorf("未找到作者密钥——请先运行 draftproof init")
-			}
-			st, err := store.Open(dir)
-			if err != nil {
-				return err
-			}
-			w, err := newWatcher(dir, st, keys, debounce)
-			if err != nil {
-				return err
-			}
 			// Ctrl-C / SIGTERM ends cleanly: stop the loop, flush pending captures.
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return w.runWatch(ctx, c.OutOrStdout())
+			return runWatchSession(ctx, args[0], debounce, c.OutOrStdout())
 		},
 	}
 	c.Flags().Duration("debounce", DefaultDebounce, "同一路径保存事件的合并等待（演示/测试可调小，如 600ms）")

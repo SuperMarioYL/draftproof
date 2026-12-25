@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -145,5 +146,69 @@ func TestWalkWatchableSkipsHiddenDirs(t *testing.T) {
 	}
 	if !seen["chapters"] || !seen["intro"] {
 		t.Fatalf("normal subdirs must be watched, got %v", dirs)
+	}
+}
+
+func TestWalkWatchableResolvesSymlinkRoot(t *testing.T) {
+	real := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(real, "chapters"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "thesis-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	resolvedReal, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs, err := WalkWatchable(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawRoot, sawChapters bool
+	for _, d := range dirs {
+		if d == resolvedReal {
+			sawRoot = true
+		}
+		if d == filepath.Join(resolvedReal, "chapters") {
+			sawChapters = true
+		}
+	}
+	if !sawRoot || !sawChapters {
+		t.Fatalf("WalkWatchable(%q) = %v, want resolved root %q and chapters", link, dirs, resolvedReal)
+	}
+}
+
+func TestWatchLockExclusive(t *testing.T) {
+	dir := t.TempDir()
+	first, err := AcquireWatchLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := first.Path()
+	wantDir := filepath.Join(dir, DirName)
+	if filepath.Dir(lockPath) != wantDir || filepath.Base(lockPath) != LockName {
+		t.Fatalf("lock path %q must live under %s", lockPath, wantDir)
+	}
+
+	second, err := AcquireWatchLock(dir)
+	if err == nil {
+		_ = second.Release()
+		t.Fatal("second lock acquisition must fail while the first is held")
+	}
+	if !errors.Is(err, ErrWatchLocked) {
+		t.Fatalf("second acquisition error = %v, want ErrWatchLocked", err)
+	}
+
+	if err := first.Release(); err != nil {
+		t.Fatal(err)
+	}
+	third, err := AcquireWatchLock(dir)
+	if err != nil {
+		t.Fatalf("lock must be acquirable after release: %v", err)
+	}
+	if err := third.Release(); err != nil {
+		t.Fatal(err)
 	}
 }
